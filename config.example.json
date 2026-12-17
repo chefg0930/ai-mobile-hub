@@ -1,0 +1,34 @@
+{
+  "port": 8787,
+  "pin": "123456",
+  "secret": "CHANGE_ME_ON_FIRST_RUN_AUTOMATICALLY_IF_DELETED",
+  "base_url": "http://127.0.0.1:8787",
+  "lan_url": "http://192.168.1.100:8787",
+  "public_url": "http://<YOUR_SERVER_IP>:18787",
+  "auto_switch_lan": true,
+  "bark_url": "https://api.day.app/<YOUR_BARK_KEY>",
+  "bark_sound": "bell",
+  "tts_voice": "zh-CN-XiaoxiaoNeural",
+  "tts_rate": "+0%",
+  "workspaces": [
+    {
+      "name": "My Project",
+      "path": "C:\\path\\to\\your\\workspace"
+    }
+  ],
+  "tunnel": {
+    "server_host": "<YOUR_SERVER_IP>",
+    "control_port": 7000,
+    "remote_port": 18787,
+    "token": "<YOUR_32_HEX_RELAY_TOKEN>",
+    "enabled": false
+  },
+  "workbuddy_quota": {
+    "baseline_balance": null,
+    "calibrated_at": null,
+    "reset_day": 1,
+    "session_snapshot": {},
+    "auto_ui_sync": true,
+    "ui_idle_seconds": 300
+  }
+}

@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SERVER_IP="${SERVER_IP:-<YOUR_SERVER_IP>}"
+CTRL_PORT="${CTRL_PORT:-7000}"
+PUB_PORT="${PUB_PORT:-18787}"
+RELAY_TOKEN="${RELAY_TOKEN:-}"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "请使用 root 权限执行（例如 SERVER_IP=x.x.x.x sudo -E bash $0）"
+  exit 1
+fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "未检测到 python3，请先安装 python3（例如 apt install -y python3 或 yum install -y python3）"
+  exit 1
+fi
+
+if [ -z "$RELAY_TOKEN" ]; then
+  RELAY_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+fi
+
+mkdir -p /opt/ai-hub-relay
+cat >/opt/ai-hub-relay/relay_server.py <<'PYEOF'
+import argparse
+import asyncio
+import hmac
+import uuid
+
+ctrl_writer = None
+pending = {}
+
+
+async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while True:
+            data = await reader.read(65536)
+            if not data:
+                break
+            writer.write(data)
+            await writer.drain()
+    except Exception:
+        pass
+    finally:
+        try:
+            if writer.can_write_eof():
+                writer.write_eof()
+        except Exception:
+            pass
+
+
+def send_503(writer: asyncio.StreamWriter, msg: str) -> None:
+    body = msg.encode("utf-8")
+    hdr = (
+        "HTTP/1.1 503 Service Unavailable
+"
+        "Content-Type: text/plain; charset=utf-8
+"
+        f"Content-Length: {len(body)}
+"
+        "Connection: close
+
+"
+    ).encode("ascii")
+    try:
+        writer.write(hdr + body)
+    except Exception:
+        pass
+
+
+async def handle_control(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, token: str
+) -> None:
+    global ctrl_writer
+    try:
+        first = await asyncio.wait_for(reader.readline(), timeout=10.0)
+    except Exception:
+        writer.close()
+        return
+
+    parts = first.decode("utf-8", errors="replace").strip().split(" ")
+    if len(parts) >= 2 and parts[0] == "CTRL" and hmac.compare_digest(parts[1], token):
+        if ctrl_writer is not None:
+            try:
+                ctrl_writer.close()
+            except Exception:
+                pass
+        ctrl_writer = writer
+        writer.write(b"OK
+")
+        await writer.drain()
+        try:
+            while True:
+                line = await reader.readline()
+                if not line:
+                    break
+                if line.strip() == b"PING":
+                    writer.write(b"PONG
+")
+                    await writer.drain()
+        except Exception:
+            pass
+        finally:
+            if ctrl_writer is writer:
+                ctrl_writer = None
+            try:
+                writer.close()
+            except Exception:
+                pass
+        return
+
+    if len(parts) >= 3 and parts[0] == "DATA" and hmac.compare_digest(parts[1], token):
+        conn_id = parts[2].strip()
+        fut = pending.pop(conn_id, None)
+        if fut is None or fut.done():
+            writer.close()
+            return
+        writer.write(b"OK
+")
+        await writer.drain()
+        done_ev = asyncio.Event()
+        fut.set_result((reader, writer, done_ev))
+        try:
+            await done_ev.wait()
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+        return
+
+    writer.close()
+
+
+async def handle_public(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    global ctrl_writer
+    if ctrl_writer is None or ctrl_writer.is_closing():
+        send_503(writer, "本地电脑 AI Mobile Hub 尚未连接到云主机中转服务")
+        await writer.drain()
+        writer.close()
+        return
+
+    conn_id = uuid.uuid4().hex[:12]
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+    pending[conn_id] = fut
+    try:
+        ctrl_writer.write(f"OPEN {conn_id}
+".encode("utf-8"))
+        await ctrl_writer.drain()
+        srv_reader, srv_writer, done_ev = await asyncio.wait_for(fut, timeout=10.0)
+    except Exception:
+        pending.pop(conn_id, None)
+        send_503(writer, "本地电脑隧道响应超时，请确认电脑端已开机且 AI Mobile Hub 在运行")
+        try:
+            await writer.drain()
+        except Exception:
+            pass
+        writer.close()
+        return
+
+    try:
+        await asyncio.gather(
+            pipe(reader, srv_writer),
+            pipe(srv_reader, writer),
+            return_exceptions=True,
+        )
+    finally:
+        done_ev.set()
+        try:
+            writer.close()
+        except Exception:
+            pass
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ctrl-port", type=int, default=7000)
+    parser.add_argument("--pub-port", type=int, default=18787)
+    parser.add_argument("--token", required=True)
+    args = parser.parse_args()
+
+    ctrl_srv = await asyncio.start_server(
+        lambda r, w: handle_control(r, w, args.token), "0.0.0.0", args.ctrl_port
+    )
+    pub_srv = await asyncio.start_server(handle_public, "0.0.0.0", args.pub_port)
+    print(f"relay listening ctrl={args.ctrl_port} pub={args.pub_port}", flush=True)
+    async with ctrl_srv, pub_srv:
+        await asyncio.gather(ctrl_srv.serve_forever(), pub_srv.serve_forever())
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+PYEOF
+
+cat >/etc/systemd/system/ai-hub-relay.service <<EOF
+[Unit]
+Description=AI Mobile Hub Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/ai-hub-relay/relay_server.py --ctrl-port ${CTRL_PORT} --pub-port ${PUB_PORT} --token ${RELAY_TOKEN}
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now ai-hub-relay
+
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -qi "Status: active"; then
+  ufw allow "${CTRL_PORT}/tcp" || true
+  ufw allow "${PUB_PORT}/tcp" || true
+fi
+if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+  firewall-cmd --permanent --add-port="${CTRL_PORT}/tcp" || true
+  firewall-cmd --permanent --add-port="${PUB_PORT}/tcp" || true
+  firewall-cmd --reload || true
+fi
+
+echo "============================================"
+echo "AI Mobile Hub 中转服务部署完成！"
+echo "服务状态: $(systemctl is-active ai-hub-relay)"
+echo "隧道控制端口: ${CTRL_PORT}/tcp"
+echo "手机公网访问端口: ${PUB_PORT}/tcp"
+echo "本地电脑 config.json 的 tunnel.token 请填写: ${RELAY_TOKEN}"
+echo "请确认云主机安全组已放行 TCP ${CTRL_PORT} 与 TCP ${PUB_PORT}"
+echo "手机外网访问地址: http://${SERVER_IP}:${PUB_PORT}"
+echo "============================================"

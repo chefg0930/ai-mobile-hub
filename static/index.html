@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>AI Mobile Hub</title>
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/style.css?v=7" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 顶部栏 -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>AI Mobile Hub</h1>
+          <p class="subtitle">WorkBuddy × Antigravity <span id="netBadge" class="net-badge hidden"></span></p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="refreshBtn" class="icon-btn" title="刷新额度与状态">⟳</button>
+        <button id="settingsBtn" class="icon-btn" title="设置与校准">⚙</button>
+      </div>
+    </header>
+
+    <!-- 双端实时额度面板 -->
+    <section class="quota-grid" id="quotaGrid">
+      <div class="quota-card" id="wbQuotaCard">
+        <div class="quota-head">
+          <span class="engine-badge wb">WorkBuddy</span>
+          <div class="quota-actions">
+            <button id="syncWbUiBtn" class="mini-link" title="从桌面端自动读取积分余额">识别</button>
+            <button id="calibrateWbBtn" class="mini-link">校准</button>
+          </div>
+        </div>
+        <div class="quota-value" id="wbQuotaVal">--</div>
+        <div class="quota-meta" id="wbQuotaMeta">读取中...</div>
+      </div>
+
+      <div class="quota-card" id="agyQuotaCard">
+        <div class="quota-head">
+          <span class="engine-badge agy">Antigravity</span>
+          <span class="quota-tag" id="agyQuotaTag">--</span>
+        </div>
+        <div class="quota-value" id="agyQuotaVal">--</div>
+        <div class="quota-meta" id="agyQuotaMeta">读取中...</div>
+      </div>
+    </section>
+
+    <!-- 主视图区：手机端单栏切换，PC 宽屏左右分栏同步 -->
+    <div class="workspace-layout">
+    <main id="homeView">
+      <!-- 双端正在进行的任务实时监控 -->
+      <section class="card live-card" id="liveSection">
+        <div class="live-head">
+          <div class="live-title-wrap">
+            <span class="section-title" style="margin:0;">⚡ 正在进行</span>
+            <span class="count-pill" id="liveCount">0</span>
+          </div>
+          <div class="desktop-status" id="desktopStatus">
+            <span class="dot-pill" id="dotWb">WB --</span>
+            <span class="dot-pill" id="dotAgy">AGY --</span>
+          </div>
+        </div>
+        <div id="liveList" class="live-list">
+          <div class="live-empty">正在检查双端任务...</div>
+        </div>
+      </section>
+
+      <!-- 新建任务卡片 -->
+      <section class="card composer-card">
+        <div class="section-title">派发新任务</div>
+        <div class="field-row">
+          <label for="workspaceSelect">工作目录</label>
+          <select id="workspaceSelect"></select>
+        </div>
+        <div class="field-row">
+          <label for="composerModelSelect">执行模型</label>
+          <select id="composerModelSelect"></select>
+        </div>
+        <textarea id="taskPromptInput" rows="3" placeholder="输入你想让本地电脑执行的任务，例如：帮我整理最近的工具箱或排查服务日志..."></textarea>
+        <div class="composer-actions">
+          <button id="recommendBtn" class="btn primary full">✨ 分析额度并推荐软件</button>
+        </div>
+        <div class="quick-direct">
+          <span>或直接指定：</span>
+          <button id="directWbBtn" class="btn ghost sm">直接用 WorkBuddy</button>
+          <button id="directAgyBtn" class="btn ghost sm">直接用 Antigravity</button>
+        </div>
+      </section>
+
+      <!-- 1:1 复刻双端项目与分组树形列表 -->
+      <section class="card sidebar-tree-card" id="sidebarTreeSection">
+        <div class="tree-tabs">
+          <button id="tabAgyBtn" class="tree-tab active">Antigravity 项目</button>
+          <button id="tabWbBtn" class="tree-tab">WorkBuddy 分组</button>
+        </div>
+        <div id="sidebarTreeBody" class="tree-body">
+          <div class="live-empty">正在同步项目与分组...</div>
+        </div>
+      </section>
+
+      <!-- 任务会话列表 -->
+      <section class="tasks-section">
+        <div class="section-head">
+          <span class="section-title">任务记录</span>
+          <span class="count-pill" id="taskCount">0</span>
+        </div>
+        <div id="taskList" class="task-list"></div>
+      </section>
+    </main>
+
+    <!-- 任务多轮详情视图 -->
+    <main id="detailView" class="hidden">
+      <div id="detailEmptyHint" class="card detail-empty hidden">在左侧选择任意任务，手机端与 PC 端将每 3 秒自动双向同步对话内容。</div>
+      <div id="detailBody">
+        <div class="detail-bar">
+          <button id="backHomeBtn" class="btn ghost sm">← 返回列表</button>
+          <span id="detailEngineBadge" class="engine-badge"></span>
+          <span id="detailStatusBadge" class="status-pill"></span>
+          <button id="openPcTermBtn" class="btn ghost sm hidden" title="在 PC 端直接弹出终端续聊">💻 PC续聊</button>
+          <button id="copyHandoffBtn" class="btn ghost sm hidden" title="复制完整对话上下文，可直接粘贴到 PC 桌面端继续">📄 复制上下文</button>
+          <button id="copyResumeBtn" class="btn ghost sm hidden" title="复制终端续聊命令">📋 复制命令</button>
+        </div>
+        <div class="detail-meta">
+          <h2 id="detailTitle">任务详情</h2>
+          <div id="detailWorkspace" class="detail-ws"></div>
+        </div>
+
+        <!-- 实时进程、模型与上下文空间仪表卡 -->
+        <div class="card telemetry-card hidden" id="telemetryCard">
+          <div class="telemetry-row">
+            <span id="telemetryActivity" class="telemetry-activity">--</span>
+            <span id="telemetryModel" class="telemetry-model">--</span>
+          </div>
+          <div class="ctx-wrap">
+            <div class="ctx-head">
+              <span>上下文空间</span>
+              <span id="telemetryCtxText">--</span>
+            </div>
+            <div class="ctx-bar-bg">
+              <div id="telemetryCtxBar" class="ctx-bar-fill" style="width:0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="messageList" class="message-list"></div>
+
+        <div class="detail-model-row" id="detailModelRow">
+          <label for="detailModelSelect">本任务模型</label>
+          <select id="detailModelSelect"></select>
+        </div>
+        <div class="reply-bar">
+          <textarea id="replyInput" rows="2" placeholder="继续追问或补充指示..."></textarea>
+          <button id="sendReplyBtn" class="btn primary">发送</button>
+        </div>
+      </div>
+    </main>
+    </div>
+
+    <!-- 底部常驻音频播放器 -->
+    <footer class="audio-dock hidden" id="audioDock">
+      <div class="audio-top">
+        <button id="audioPlayBtn" class="audio-play-btn">▶</button>
+        <div class="audio-info">
+          <div id="audioTitle" class="audio-title">语音播报</div>
+          <div id="audioTime" class="audio-time">00:00 / 00:00</div>
+        </div>
+        <button id="audioRateBtn" class="rate-btn">1.0x</button>
+        <button id="audioCloseBtn" class="mini-link">✕</button>
+      </div>
+      <input id="audioSeek" type="range" min="0" max="100" value="0" class="audio-seek" />
+      <audio id="audioEl" preload="metadata"></audio>
+    </footer>
+  </div>
+
+  <!-- 登录口令遮罩 -->
+  <div id="loginModal" class="modal hidden">
+    <div class="modal-card">
+      <h2>🔐 访问口令</h2>
+      <p class="modal-desc">首次访问需输入本地服务启动口令（自动保存登录状态）。</p>
+      <input id="pinInput" type="password" inputmode="numeric" placeholder="输入 6 位口令" />
+      <div id="loginErr" class="error-text hidden"></div>
+      <button id="loginBtn" class="btn primary full">进入中控面板</button>
+    </div>
+  </div>
+
+  <!-- 智能推荐确认弹窗 -->
+  <div id="recommendBox" class="modal hidden">
+    <div class="modal-card recommend-card">
+      <div class="rec-header">
+        <span class="rec-badge" id="recSourceBadge">智能推荐</span>
+        <button id="closeRecBtn" class="mini-link">关闭</button>
+      </div>
+      <h3 id="recHeadline">建议优先使用 --</h3>
+      <p id="recReason" class="rec-reason"></p>
+      <div id="recQuotaCompare" class="rec-compare"></div>
+      <div class="field-row" style="margin-top:8px;">
+        <label for="recModelSelect">执行模型</label>
+        <select id="recModelSelect"></select>
+      </div>
+      <div class="rec-actions">
+        <button id="confirmRecBtn" class="btn primary">确认派发给推荐软件</button>
+        <button id="switchRecBtn" class="btn secondary">改用另一个</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WorkBuddy 余额校准弹窗 -->
+  <div id="calibrateModal" class="modal hidden">
+    <div class="modal-card">
+      <h2>📊 校准 WorkBuddy 余额</h2>
+      <p class="modal-desc">填写客户端当前显示的剩余 Credits，之后系统将依据本地官方数据库实时精确扣减。</p>
+      <label class="field-label">当前剩余 Credits</label>
+      <input id="calBalanceInput" type="number" step="0.01" placeholder="例如 3250.5" />
+      <label class="field-label">每月重置日（1-28 号）</label>
+      <input id="calResetDayInput" type="number" min="1" max="28" value="1" />
+      <div class="modal-actions">
+        <button id="calCancelBtn" class="btn ghost">取消</button>
+        <button id="calSaveBtn" class="btn primary">保存校准</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置抽屉弹窗 -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card modal-scroll">
+      <div class="modal-head">
+        <h2>⚙ 服务设置</h2>
+        <button id="settingsCloseBtn" class="mini-link">关闭</button>
+      </div>
+      <label class="field-label">Bark 推送地址（含 Key）</label>
+      <input id="setBarkUrl" type="url" placeholder="https://api.day.app/你的Key" />
+      <div class="inline-actions">
+        <button id="testBarkBtn" class="btn secondary sm">发送测试推送</button>
+        <span id="barkTestStatus" class="hint-text"></span>
+      </div>
+
+      <label class="field-label">手机跳转地址（Base URL，用于点推送跳转）</label>
+      <input id="setBaseUrl" type="url" placeholder="http://8.x.x.x:18787" />
+
+      <label class="field-label">公网中转地址（FRP）</label>
+      <input id="setPublicUrl" type="url" placeholder="http://8.x.x.x:18787" />
+
+      <label class="check-row">
+        <input id="setAutoSwitchLan" type="checkbox" checked />
+        <span>在家连上局域网 Wi-Fi 时自动切回局域网直连</span>
+      </label>
+
+      <label class="field-label">语音音色（Edge-TTS）</label>
+      <select id="setTtsVoice">
+        <option value="zh-CN-XiaoxiaoNeural">晓晓 · 温暖自然女声（推荐）</option>
+        <option value="zh-CN-YunxiNeural">云希 · 清爽男声</option>
+        <option value="zh-CN-XiaoyiNeural">晓伊 · 活泼女声</option>
+        <option value="zh-CN-YunjianNeural">云健 · 沉稳播音男声</option>
+      </select>
+
+      <label class="field-label">WorkBuddy 积分自动识别</label>
+      <label class="check-row">
+        <input id="setWbAutoUiSync" type="checkbox" checked />
+        <span>电脑空闲 5 分钟且未锁屏时自动同步桌面端积分（不打扰办公）</span>
+      </label>
+
+      <label class="field-label">修改访问口令（留空不改）</label>
+      <input id="setNewPin" type="text" placeholder="新口令（至少 4 位）" />
+
+      <div class="modal-actions">
+        <button id="saveSettingsBtn" class="btn primary full">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js?v=7"></script>
+</body>
+</html>

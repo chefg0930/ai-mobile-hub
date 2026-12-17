@@ -1,0 +1,21 @@
+# Local runtime, credentials & private data (NEVER commit)
+data/
+.venv/
+venv/
+runtime/
+__pycache__/
+*.py[cod]
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.mp3
+*.tmp
+
+# Personal deployment script containing real server IP/token
+deploy/install_relay_server.sh
+
+# Auto-generated workspace sync exports & OS files
+.ai-mobile-hub-sync/
+.DS_Store
+Thumbs.db
